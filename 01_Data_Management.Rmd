@@ -1,0 +1,621 @@
+---
+title: "ADA Project - Data Management"
+author: "Sara"
+date: "2026-11-20"
+output: html_document
+---
+## 1. Load the packages
+```{r}
+pacman::p_load(tidyverse, haven, readr, dplyr, tidyr, naniar,
+               ggplot2, car, odds.n.ends, lmtest, broom, VIM,
+               mice, lattice, ggpubr, survey, gtsummary, knitr)
+```
+## 2. Import the datasets
+
+NHANES 2017-March 2020 pre-pandemic data are imported 
+directly from the CDC website.
+
+```{r}
+# Demographics
+demo <- read_xpt("https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/P_DEMO.xpt")
+
+# Blood pressure and hypertension
+bpq <- read_xpt("https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/P_BPQ.xpt")
+
+# Sleep duration
+slq <- read_xpt("https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/P_SLQ.xpt")
+
+# Medical conditions (stroke)
+mcq <- read_xpt("https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/P_MCQ.xpt")
+
+# Body measures (BMI)
+bmx <- read_xpt("https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/P_BMX.xpt")
+
+# Smoking status
+smq <- read_xpt("https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/P_SMQ.xpt")
+
+# Health insurance
+hiq <- read_xpt("https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2017/DataFiles/P_HIQ.xpt")
+```
+
+## 3. Examine the datasets
+
+```{r}
+dim(demo)
+dim(bpq)
+dim(slq)
+dim(mcq)
+dim(bmx)
+dim(smq)
+dim(hiq)
+```
+
+```{r}
+head(demo)
+head(bpq)
+head(slq)
+head(mcq)
+head(bmx)
+head(smq)
+head(hiq)
+```
+
+```{r}
+names(demo)
+names(bpq)
+names(slq)
+names(mcq)
+names(bmx)
+names(smq)
+names(hiq)
+```
+## 4. Select variables of interest
+
+```{r}
+# Demographic characteristics and survey design variables
+demo1 <- demo %>%
+  select(SEQN, RIDAGEYR, RIAGENDR, RIDRETH3, DMDEDUC2,
+         WTMECPRP, SDMVSTRA, SDMVPSU)
+
+# Hypertension
+bpq1 <- bpq %>%
+  select(SEQN, BPQ020)
+
+# Sleep duration
+slq1 <- slq %>%
+  select(SEQN, SLD012)
+
+# Stroke history
+mcq1 <- mcq %>%
+  select(SEQN, MCQ160F)
+
+# Body mass index
+bmx1 <- bmx %>%
+  select(SEQN, BMXBMI)
+
+# Smoking status
+smq1 <- smq %>%
+  select(SEQN, SMQ020, SMQ040)
+
+# Health insurance
+hiq1 <- hiq %>%
+  select(SEQN, HIQ011)
+```
+## 5. Merge the datasets
+
+The datasets are merged using the unique participant 
+identification number (SEQN).
+
+```{r}
+nhanes <- demo1 %>%
+  left_join(bpq1, by = "SEQN") %>%
+  left_join(slq1, by = "SEQN") %>%
+  left_join(mcq1, by = "SEQN") %>%
+  left_join(bmx1, by = "SEQN") %>%
+  left_join(smq1, by = "SEQN") %>%
+  left_join(hiq1, by = "SEQN")
+```
+
+```{r}
+dim(nhanes)
+head(nhanes)
+str(nhanes)
+anyDuplicated(nhanes$SEQN)
+```
+## 6. Examine the distribution of variables
+
+### 6.1. Dependent variable
+
+```{r}
+# Stroke history
+table(nhanes$MCQ160F, useNA = "always")
+```
+### 6.2. Independent variable
+
+```{r}
+# Sleep duration
+summary(nhanes$SLD012)
+table(nhanes$SLD012, useNA = "always")
+
+hist(nhanes$SLD012,
+     main = "Distribution of sleep duration",
+     xlab = "Hours of sleep",
+     col = "lightblue")
+```
+### 6.3. Hypertension status
+
+```{r}
+table(nhanes$BPQ020, useNA = "always")
+```
+
+
+### 6.4. Covariates
+
+```{r}
+# Age
+summary(nhanes$RIDAGEYR)
+
+# Sex
+table(nhanes$RIAGENDR, useNA = "always")
+
+# Race/ethnicity
+table(nhanes$RIDRETH3, useNA = "always")
+
+# Education
+table(nhanes$DMDEDUC2, useNA = "always")
+
+# BMI
+summary(nhanes$BMXBMI)
+
+# Smoking status
+table(nhanes$SMQ020, useNA = "always")
+table(nhanes$SMQ040, useNA = "always")
+
+# Health insurance
+table(nhanes$HIQ011, useNA = "always")
+```
+## 7. Recode the variables
+
+### 7.1. Recode the dependent variable
+
+```{r}
+nhanes_clean <- nhanes %>%
+  mutate(stroke = case_when(
+    MCQ160F == 1 ~ 1,
+    MCQ160F == 2 ~ 0,
+    TRUE ~ NA_real_
+  ))
+
+table(nhanes_clean$stroke, useNA = "always")
+```
+### 7.2. Recode the independent variable
+
+```{r}
+nhanes_clean <- nhanes_clean %>%
+  mutate(sleep = case_when(
+    SLD012 < 7 ~ "Short",
+    SLD012 >= 7 & SLD012 <= 9 ~ "Normal",
+    SLD012 > 9 ~ "Long",
+    TRUE ~ NA_character_
+  ))
+
+nhanes_clean$sleep <- factor(nhanes_clean$sleep,
+                             levels = c("Normal", "Short", "Long"))
+
+table(nhanes_clean$sleep, useNA = "always")
+```
+### 7.3. Recode hypertension status
+
+```{r}
+nhanes_clean <- nhanes_clean %>%
+  mutate(hypertension = case_when(
+    BPQ020 == 1 ~ 1,
+    BPQ020 == 2 ~ 0,
+    TRUE ~ NA_real_
+  ))
+
+table(nhanes_clean$hypertension, useNA = "always")
+```
+### 7.4. Recode age
+
+```{r}
+nhanes_clean <- nhanes_clean %>%
+  mutate(age = RIDAGEYR)
+
+summary(nhanes_clean$age)
+```
+### 7.5. Recode sex
+
+```{r}
+nhanes_clean <- nhanes_clean %>%
+  mutate(sex = factor(RIAGENDR,
+                      levels = c(1, 2),
+                      labels = c("Male", "Female")))
+
+table(nhanes_clean$sex, useNA = "always")
+```
+### 7.6. Recode race/ethnicity
+
+```{r}
+nhanes_clean <- nhanes_clean %>%
+  mutate(race = case_when(
+    RIDRETH3 %in% c(1, 2) ~ "Hispanic",
+    RIDRETH3 == 3 ~ "Non-Hispanic White",
+    RIDRETH3 == 4 ~ "Non-Hispanic Black",
+    RIDRETH3 == 6 ~ "Non-Hispanic Asian",
+    RIDRETH3 == 7 ~ "Other/Multiracial",
+    TRUE ~ NA_character_
+  ))
+
+nhanes_clean$race <- factor(nhanes_clean$race,
+                            levels = c("Non-Hispanic White",
+                                       "Non-Hispanic Black",
+                                       "Hispanic",
+                                       "Non-Hispanic Asian",
+                                       "Other/Multiracial"))
+
+table(nhanes_clean$race, useNA = "always")
+```
+### 7.7. Recode education
+
+```{r}
+nhanes_clean <- nhanes_clean %>%
+  mutate(education = case_when(
+    DMDEDUC2 %in% c(1, 2) ~ "Less than high school",
+    DMDEDUC2 == 3 ~ "High school/GED",
+    DMDEDUC2 %in% c(4, 5) ~ "Some college or higher",
+    TRUE ~ NA_character_
+  ))
+
+nhanes_clean$education <- factor(nhanes_clean$education,
+                                 levels = c("Some college or higher",
+                                            "High school/GED",
+                                            "Less than high school"))
+
+table(nhanes_clean$education, useNA = "always")
+```
+### 7.8. Recode body mass index (BMI)
+
+```{r}
+nhanes_clean <- nhanes_clean %>%
+  mutate(bmi = BMXBMI,
+         bmi_cat = case_when(
+           bmi < 25 ~ "Normal/Underweight",
+           bmi >= 25 & bmi < 30 ~ "Overweight",
+           bmi >= 30 & bmi < 40 ~ "Obesity class I/II",
+           bmi >= 40 ~ "Obesity class III",
+           TRUE ~ NA_character_
+         ))
+
+nhanes_clean$bmi_cat <- factor(nhanes_clean$bmi_cat,
+                              levels = c("Normal/Underweight",
+                                         "Overweight",
+                                         "Obesity class I/II",
+                                         "Obesity class III"))
+
+summary(nhanes_clean$bmi)
+table(nhanes_clean$bmi_cat, useNA = "always")
+```
+### 7.9. Recode smoking status
+
+```{r}
+nhanes_clean <- nhanes_clean %>%
+  mutate(smoking = case_when(
+    SMQ020 == 2 ~ "Never",
+    SMQ020 == 1 & SMQ040 == 3 ~ "Former",
+    SMQ020 == 1 & SMQ040 %in% c(1, 2) ~ "Current",
+    TRUE ~ NA_character_
+  ))
+
+nhanes_clean$smoking <- factor(nhanes_clean$smoking,
+                               levels = c("Never", "Former", "Current"))
+
+table(nhanes_clean$smoking, useNA = "always")
+```
+### 7.10. Recode health insurance status
+
+```{r}
+nhanes_clean <- nhanes_clean %>%
+  mutate(insurance = case_when(
+    HIQ011 == 1 ~ "Insured",
+    HIQ011 == 2 ~ "Uninsured",
+    TRUE ~ NA_character_
+  ))
+
+nhanes_clean$insurance <- factor(nhanes_clean$insurance,
+                                 levels = c("Insured", "Uninsured"))
+
+table(nhanes_clean$insurance, useNA = "always")
+```
+### 7.11. Examine the recoded variables
+
+```{r}
+dim(nhanes_clean)
+
+nhanes_clean %>%
+  select(stroke, sleep, hypertension, age, sex, race,
+         education, bmi, bmi_cat, smoking, insurance) %>%
+  summary()
+```
+## 8. Apply inclusion and exclusion criteria
+
+### 8.1. Restrict to adults aged 20 years or older
+
+```{r}
+nhanes_adult <- nhanes_clean %>%
+  filter(age >= 20)
+
+dim(nhanes_adult)
+summary(nhanes_adult$age)
+```
+### 8.2. Restrict to adults with diagnosed hypertension
+
+```{r}
+nhanes_htn <- nhanes_adult %>%
+  filter(hypertension == 1)
+
+dim(nhanes_htn)
+table(nhanes_htn$hypertension)
+```
+### 8.3. Exclude participants with missing stroke history
+
+```{r}
+nhanes_stroke <- nhanes_htn %>%
+  filter(!is.na(stroke))
+
+dim(nhanes_stroke)
+table(nhanes_stroke$stroke)
+```
+### 8.4. Exclude participants with missing sleep duration
+
+```{r}
+nhanes_sleep <- nhanes_stroke %>%
+  filter(!is.na(sleep))
+
+dim(nhanes_sleep)
+table(nhanes_sleep$sleep)
+```
+### 8.5. Restrict to participants with valid sampling weights
+
+```{r}
+nhanes_eligible <- nhanes_sleep %>%
+  filter(!is.na(WTMECPRP), WTMECPRP > 0)
+
+dim(nhanes_eligible)
+summary(nhanes_eligible$WTMECPRP)
+```
+## 9. Participant selection and sample flow
+
+### 9.1. Number of participants at each stage
+
+```{r}
+nrow(nhanes_clean)
+nrow(nhanes_adult)
+nrow(nhanes_htn)
+nrow(nhanes_stroke)
+nrow(nhanes_sleep)
+nrow(nhanes_eligible)
+```
+### 9.2. Create a participant selection table
+
+```{r}
+sample_flow <- data.frame(
+  Stage = c("Total NHANES participants",
+            "Adults aged 20 years or older",
+            "Adults with diagnosed hypertension",
+            "Valid stroke history",
+            "Valid sleep duration",
+            "Positive MEC sampling weight"),
+
+  Remaining = c(nrow(nhanes_clean),
+                nrow(nhanes_adult),
+                nrow(nhanes_htn),
+                nrow(nhanes_stroke),
+                nrow(nhanes_sleep),
+                nrow(nhanes_eligible))
+)
+
+sample_flow <- sample_flow %>%
+  mutate(Excluded = lag(Remaining) - Remaining)
+
+knitr::kable(sample_flow,
+             caption = "Participant selection and sample flow")
+```
+## 10. Missing data analysis
+
+### 10.1. Examine missing values
+
+```{r}
+nhanes_eligible %>%
+  select(stroke, sleep, age, sex, race, education,
+         bmi_cat, smoking, insurance) %>%
+  miss_var_summary()
+```
+### 10.2. Visualize missing data
+
+```{r}
+nhanes_eligible %>%
+  select(stroke, sleep, age, sex, race, education,
+         bmi_cat, smoking, insurance) %>%
+  vis_miss()
+```
+
+```{r}
+nhanes_eligible %>%
+  select(stroke, sleep, age, sex, race, education,
+         bmi_cat, smoking, insurance) %>%
+  gg_miss_var(show_pct = TRUE)
+```
+
+
+
+### 10.3. Examine missing data patterns
+
+```{r}
+nhanes_eligible %>%
+  select(age, sex, race, education, bmi_cat,
+         smoking, insurance) %>%
+  mice::md.pattern()
+```
+### 10.4. Determine complete-case sample sizes
+
+```{r}
+# Primary adjustment model
+nhanes_primary <- nhanes_eligible %>%
+  drop_na(age, sex, race, education, smoking)
+
+# Model including BMI and insurance
+nhanes_full <- nhanes_eligible %>%
+  drop_na(age, sex, race, education, smoking,
+          bmi_cat, insurance)
+
+nrow(nhanes_eligible)
+nrow(nhanes_primary)
+nrow(nhanes_full)
+```
+### 10.5. Create a missing data indicator
+
+```{r}
+nhanes_eligible <- nhanes_eligible %>%
+  mutate(bmi_missing = ifelse(is.na(bmi_cat), 1, 0))
+
+table(nhanes_eligible$bmi_missing)
+```
+### 10.6. Compare participants with and without missing BMI
+
+```{r}
+nhanes_eligible %>%
+  group_by(bmi_missing) %>%
+  summarise(n = n(),
+            mean_age = mean(age),
+            sd_age = sd(age),
+            stroke_percent = mean(stroke) * 100)
+```
+
+```{r}
+table(nhanes_eligible$bmi_missing,
+      nhanes_eligible$sex)
+
+table(nhanes_eligible$bmi_missing,
+      nhanes_eligible$stroke)
+
+table(nhanes_eligible$bmi_missing,
+      nhanes_eligible$sleep)
+```
+
+## 11. Specify the complex survey design
+
+### 11.1. Create the NHANES survey design
+
+```{r}
+nhanes_design <- svydesign(
+  ids = ~SDMVPSU,
+  strata = ~SDMVSTRA,
+  weights = ~WTMECPRP,
+  nest = TRUE,
+  data = nhanes_clean %>%
+    filter(!is.na(WTMECPRP), WTMECPRP > 0)
+)
+
+summary(nhanes_design)
+```
+### 11.2. Define the eligible study subpopulation
+
+```{r}
+study_design <- subset(
+  nhanes_design,
+  age >= 20 &
+    hypertension == 1 &
+    !is.na(stroke) &
+    !is.na(sleep)
+)
+
+summary(study_design)
+
+nrow(study_design$variables)
+```
+### 11.3. Verify the survey subpopulation
+
+```{r}
+nrow(nhanes_eligible)
+
+nrow(study_design$variables)
+
+degf(study_design)
+```
+### 11.4. Investigate the missing data mechanism
+
+```{r}
+study_design <- update(
+  study_design,
+  bmi_missing = as.numeric(is.na(bmi_cat))
+)
+
+missing_model <- svyglm(
+  bmi_missing ~ age + sex + race + stroke + sleep,
+  design = study_design,
+  family = quasibinomial(link = "logit")
+)
+
+summary(missing_model)
+
+exp(coef(missing_model))
+exp(confint(missing_model))
+```
+### 11.5. Overall test of BMI missingness
+
+```{r}
+regTermTest(missing_model, ~race, method = "Wald")
+```
+### 11.6. Summary of missing data assessment and handling
+
+Among the 3,251 eligible participants, BMI category had the highest proportion of missing values (2.65%), followed by education (0.22%), health insurance (0.12%), and smoking status (0.09%). The missing data pattern was nonmonotone.
+
+Survey-weighted multivariable logistic regression identified a significant association between race/ethnicity and BMI missingness (Wald F(4, 16) = 7.58, p = 0.0013). Compared with non-Hispanic White participants, non-Hispanic Black, Hispanic, and other/multiracial participants had significantly higher adjusted odds of missing BMI.
+
+These findings provide evidence against the missing completely at random (MCAR) mechanism for BMI and support missing at random (MAR) as a plausible working assumption, although missing not at random (MNAR) cannot be excluded.
+
+Given the low proportion of missing covariate data, model-specific complete-case analysis was selected as the primary missing data handling approach. The primary adjusted model retained 3,241 participants (99.69%), while the model additionally adjusting for BMI and health insurance retained 3,153 participants (96.99%). Multiple imputation by chained equations (MICE) will be conducted as a sensitivity analysis under the MAR assumption.
+
+
+## 12. Save the prepared data and survey design
+
+```{r}
+dir.create("data", showWarnings = FALSE)
+
+saveRDS(
+  list(
+    nhanes_clean = nhanes_clean,
+    nhanes_eligible = nhanes_eligible,
+    nhanes_primary = nhanes_primary,
+    nhanes_full = nhanes_full,
+    nhanes_design = nhanes_design,
+    study_design = study_design,
+    sample_flow = sample_flow
+  ),
+  file = "data/nhanes_prepared.rds"
+)
+```
+
+### 12.1. Verify the saved dataset
+
+```{r}
+file.exists("data/nhanes_prepared.rds")
+
+file.info("data/nhanes_prepared.rds")
+```
+
+```{r}
+prepared <- readRDS("data/nhanes_prepared.rds")
+
+names(prepared)
+
+dim(prepared$nhanes_eligible)
+
+degf(prepared$study_design)
+```
+## 13. Session information
+
+```{r}
+sessionInfo()
+```

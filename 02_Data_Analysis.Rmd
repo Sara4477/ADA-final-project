@@ -1,0 +1,1903 @@
+---
+title: "02_Data_Analysis.Rmd"
+author: "Sara"
+date: "2026-11-25"
+output: html_document
+---
+## 1. Load the packages
+
+```{r}
+pacman::p_load(tidyverse, haven, survey, gtsummary,
+               ggplot2, car, odds.n.ends, lmtest,
+               broom, mice, lattice, ggpubr, knitr)
+```
+
+## 2. Import the prepared dataset
+
+The cleaned NHANES dataset and complex survey design
+are imported from the data management file.
+
+```{r}
+prepared <- readRDS("data/nhanes_prepared.rds")
+
+nhanes_eligible <- prepared$nhanes_eligible
+nhanes_primary <- prepared$nhanes_primary
+nhanes_full <- prepared$nhanes_full
+
+nhanes_design <- prepared$nhanes_design
+study_design <- prepared$study_design
+
+sample_flow <- prepared$sample_flow
+```
+
+### 2.1. Examine the prepared dataset
+
+```{r}
+dim(nhanes_eligible)
+dim(nhanes_primary)
+dim(nhanes_full)
+
+summary(study_design)
+
+degf(study_design)
+```
+
+
+### 2.2. Create complete-case survey designs
+
+```{r}
+primary_design <- subset(
+  study_design,
+  complete.cases(age, sex, race, education, smoking)
+)
+
+full_design <- subset(
+  study_design,
+  complete.cases(age, sex, race, education, smoking,
+                 bmi_cat, insurance)
+)
+
+nrow(primary_design$variables)
+nrow(full_design$variables)
+```
+
+## 3. Descriptive statistics
+
+### 3.1. Descriptive statistics of the dependent variable
+
+```{r}
+# Stroke history
+table(nhanes_eligible$stroke)
+
+prop.table(table(nhanes_eligible$stroke)) * 100
+```
+
+### 3.2. Descriptive statistics of the independent variable
+
+```{r}
+# Continuous sleep duration
+summary(nhanes_eligible$SLD012)
+
+sd(nhanes_eligible$SLD012)
+
+# Categorical sleep duration
+table(nhanes_eligible$sleep)
+
+prop.table(table(nhanes_eligible$sleep)) * 100
+```
+
+### 3.3. Descriptive statistics of continuous covariates
+
+```{r}
+# Age
+summary(nhanes_eligible$age)
+mean(nhanes_eligible$age)
+sd(nhanes_eligible$age)
+
+# BMI
+summary(nhanes_eligible$bmi)
+mean(nhanes_eligible$bmi, na.rm = TRUE)
+sd(nhanes_eligible$bmi, na.rm = TRUE)
+```
+```{r}
+# Distribution of age
+ggplot(nhanes_eligible, aes(x = age)) +
+  geom_histogram(binwidth = 5,
+                 fill = "lightblue",
+                 color = "black") +
+  labs(title = "Distribution of age",
+       x = "Age (years)",
+       y = "Frequency") +
+  theme_classic()
+```
+
+```{r}
+# Distribution of BMI
+ggplot(nhanes_eligible, aes(x = bmi)) +
+  geom_histogram(binwidth = 2,
+                 fill = "lightblue",
+                 color = "black",
+                 na.rm = TRUE) +
+  labs(title = "Distribution of BMI",
+       x = "BMI (kg/m²)",
+       y = "Frequency") +
+  theme_classic()
+```
+
+### 3.4. Descriptive statistics of categorical covariates
+
+```{r}
+# Sex
+table(nhanes_eligible$sex, useNA = "always")
+
+# Race/ethnicity
+table(nhanes_eligible$race, useNA = "always")
+
+# Education
+table(nhanes_eligible$education, useNA = "always")
+
+# BMI category
+table(nhanes_eligible$bmi_cat, useNA = "always")
+
+# Smoking status
+table(nhanes_eligible$smoking, useNA = "always")
+
+# Health insurance
+table(nhanes_eligible$insurance, useNA = "always")
+```
+
+### 3.5. Survey-weighted descriptive statistics
+
+```{r}
+# Weighted stroke prevalence
+stroke_prev <- svymean(~stroke, study_design)
+
+stroke_prev
+confint(stroke_prev)
+
+# Express prevalence as a percentage
+coef(stroke_prev) * 100
+confint(stroke_prev) * 100
+```
+```{r}
+# Weighted sleep duration distribution
+sleep_dist <- svymean(~sleep, study_design)
+
+sleep_dist
+
+coef(sleep_dist) * 100
+confint(sleep_dist) * 100
+```
+```{r}
+# Weighted mean age
+svymean(~age, study_design)
+
+# Weighted standard deviation of age
+sqrt(coef(svyvar(~age, study_design)))
+
+# Weighted mean BMI
+svymean(~bmi, study_design, na.rm = TRUE)
+
+# Weighted standard deviation of BMI
+sqrt(coef(svyvar(~bmi, study_design, na.rm = TRUE)))
+```
+```{r}
+# Sex
+svymean(~sex, study_design) * 100
+
+# Race/ethnicity
+svymean(~race, study_design) * 100
+
+# Education
+svymean(~education, study_design, na.rm = TRUE) * 100
+
+# BMI category
+svymean(~bmi_cat, study_design, na.rm = TRUE) * 100
+
+# Smoking status
+svymean(~smoking, study_design, na.rm = TRUE) * 100
+
+# Health insurance
+svymean(~insurance, study_design, na.rm = TRUE) * 100
+```
+
+### 3.6. Weighted stroke prevalence by sleep duration
+
+```{r}
+stroke_sleep <- svyby(
+  ~stroke,
+  ~sleep,
+  primary_design,
+  svymean,
+  vartype = c("se", "ci")
+)
+
+stroke_sleep
+```
+
+```{r}
+stroke_sleep %>%
+  mutate(Prevalence = stroke * 100,
+         Lower_CI = ci_l * 100,
+         Upper_CI = ci_u * 100) %>%
+  select(sleep, Prevalence, Lower_CI, Upper_CI)
+```
+```{r}
+ggplot(stroke_sleep,
+       aes(x = sleep, y = stroke * 100, fill = sleep)) +
+  geom_col(width = 0.6) +
+  geom_errorbar(aes(ymin = ci_l * 100,
+                    ymax = ci_u * 100),
+                width = 0.15) +
+  labs(title = "Prevalence of stroke history by weekday sleep duration",
+       x = "Sleep duration",
+       y = "Weighted stroke prevalence (%)") +
+  theme_classic() +
+  theme(legend.position = "none")
+```
+
+## 4. Table 1: Study population characteristics
+
+### 4.1. Create Table 1
+
+```{r}
+table1 <- primary_design %>%
+  tbl_svysummary(
+    by = sleep,
+
+    include = c(age, sex, race, education,
+                bmi_cat, smoking, insurance, stroke),
+
+    type = list(
+      age ~ "continuous",
+      stroke ~ "dichotomous"
+    ),
+
+    value = list(stroke ~ 1),
+
+    statistic = list(
+      all_continuous() ~ "{mean} ({sd})",
+      all_categorical() ~ "{n_unweighted} ({p}%)"
+    ),
+
+    digits = list(
+      all_continuous() ~ 1,
+      all_categorical() ~ c(0, 1)
+    ),
+
+    label = list(
+      age ~ "Age (years)",
+      sex ~ "Sex",
+      race ~ "Race/ethnicity",
+      education ~ "Educational attainment",
+      bmi_cat ~ "BMI category",
+      smoking ~ "Smoking status",
+      insurance ~ "Health insurance",
+      stroke ~ "History of stroke"
+    ),
+
+    missing = "ifany",
+    missing_text = "Missing",
+    missing_stat = "{N_miss_unweighted}"
+  ) %>%
+  add_overall() %>%
+  modify_header(
+    label = "**Characteristics**",
+    stat_0 = "**Overall** (N = {N_unweighted})",
+    stat_1 = "**Normal sleep** (n = {n_unweighted})",
+    stat_2 = "**Short sleep** (n = {n_unweighted})",
+    stat_3 = "**Long sleep** (n = {n_unweighted})"
+  ) %>%
+  modify_caption(
+    "**Table 1. Characteristics of adults with diagnosed hypertension by sleep duration, NHANES 2017-March 2020**"
+  ) %>%
+  bold_labels()
+
+table1
+```
+
+### 4.2. Export Table 1
+
+```{r}
+dir.create("outputs", showWarnings = FALSE)
+
+table1 %>%
+  as_gt() %>%
+  gt::gtsave(filename = "outputs/Table1.html")
+```
+
+```{r}
+table1 %>%
+  as_tibble() %>%
+  write_csv("outputs/Table1.csv")
+```
+
+### 4.3. Export stroke prevalence figure
+
+```{r}
+stroke_plot <- ggplot(
+  stroke_sleep,
+  aes(x = sleep, y = stroke * 100, fill = sleep)
+) +
+  geom_col(width = 0.6) +
+  geom_errorbar(
+    aes(ymin = ci_l * 100,
+        ymax = ci_u * 100),
+    width = 0.15
+  ) +
+  geom_text(
+    aes(y = ci_u * 100 + 0.5,
+        label = sprintf("%.1f%%", stroke * 100)),
+    size = 4
+  ) +
+  scale_x_discrete(
+    limits = c("Short", "Normal", "Long"),
+    labels = c("Short (<7 h)",
+               "Normal (7-9 h)",
+               "Long (>9 h)")
+  ) +
+  scale_fill_manual(
+    values = c("Short" = "#729BC6",
+               "Normal" = "#A3AAB5",
+               "Long" = "#35648C")
+  ) +
+  labs(
+  title = "Prevalence of stroke history by weekday sleep duration",
+  subtitle = "U.S. adults with diagnosed hypertension (N = 3,241)",
+  x = "Weekday sleep duration",
+  y = "Weighted stroke prevalence (%)",
+  caption = "NHANES 2017-March 2020. Error bars indicate 95% CI."
+) +
+  scale_y_continuous(
+    limits = c(0, 18),
+    breaks = seq(0, 18, 3)
+  ) +
+  theme_classic(base_size = 13) +
+  theme(legend.position = "none")
+
+stroke_plot
+```
+The survey-weighted prevalence of stroke history was highest among adults reporting long sleep duration (11.3%), followed by short sleep duration (8.1%) and normal sleep duration (7.4%). This descriptive pattern suggests a potential nonlinear association between sleep duration and stroke history. However, these estimates are unadjusted, and further regression analysis is necessary to account for potential confounding.
+
+```{r}
+ggsave("outputs/Stroke_Prevalence_by_Sleep.png",
+       plot = stroke_plot,
+       width = 8,
+       height = 5,
+       dpi = 300)
+```
+
+
+## 5. Bivariate analysis
+
+### 5.1. Unweighted contingency table
+
+```{r}
+table(nhanes_primary$sleep,
+      nhanes_primary$stroke)
+
+prop.table(
+  table(nhanes_primary$sleep,
+        nhanes_primary$stroke),
+  margin = 1
+) * 100
+```
+
+### 5.2. Survey-weighted contingency table
+
+```{r}
+weighted_table <- svytable(
+  ~sleep + stroke,
+  primary_design
+)
+
+weighted_table
+
+prop.table(weighted_table, margin = 1) * 100
+```
+
+### 5.3. Rao-Scott chi-square test
+
+```{r}
+svychisq(
+  ~sleep + stroke,
+  design = primary_design,
+  statistic = "F"
+)
+```
+
+### 5.4. Bivariate association between covariates and stroke history
+
+```{r}
+# Age
+svyttest(age ~ stroke, primary_design)
+
+# Sex
+svychisq(~sex + stroke,
+         primary_design, statistic = "F")
+
+# Race/ethnicity
+svychisq(~race + stroke,
+         primary_design, statistic = "F")
+
+# Education
+svychisq(~education + stroke,
+         primary_design, statistic = "F")
+
+# Smoking status
+svychisq(~smoking + stroke,
+         primary_design, statistic = "F")
+
+# BMI category
+svychisq(~bmi_cat + stroke,
+         primary_design, statistic = "F")
+
+# Health insurance
+svychisq(~insurance + stroke,
+         primary_design, statistic = "F")
+```
+
+## 6. Unadjusted logistic regression
+
+### 6.1. Fit the unadjusted model
+
+```{r}
+model1 <- svyglm(
+  stroke ~ sleep,
+  design = primary_design,
+  family = quasibinomial(link = "logit")
+)
+
+summary(model1)
+```
+
+### 6.2. Crude odds ratios and confidence intervals
+
+```{r}
+exp(coef(model1))
+
+exp(confint(model1))
+```
+
+```{r}
+tidy(model1,
+     exponentiate = TRUE,
+     conf.int = TRUE)
+```
+
+### 6.3. Overall Wald test for sleep duration
+
+```{r}
+regTermTest(model1, ~sleep, method = "Wald")
+```
+
+## 7. Multivariable logistic regression
+
+### 7.1. Model 2: Demographic adjustment
+
+```{r}
+model2 <- svyglm(
+  stroke ~ sleep + age + sex + race,
+  design = primary_design,
+  family = quasibinomial(link = "logit")
+)
+
+summary(model2)
+
+tidy(model2,
+     exponentiate = TRUE,
+     conf.int = TRUE)
+```
+
+### 7.2. Model 3: Primary adjusted model
+
+```{r}
+model3 <- svyglm(
+  stroke ~ sleep + age + sex + race +
+    education + smoking,
+  design = primary_design,
+  family = quasibinomial(link = "logit")
+)
+
+summary(model3)
+
+tidy(model3,
+     exponentiate = TRUE,
+     conf.int = TRUE)
+```
+
+### 7.3. Overall Wald test for sleep duration
+
+```{r}
+regTermTest(model3, ~sleep, method = "Wald")
+```
+
+### 7.4. Compare crude and adjusted odds ratios
+
+```{r}
+regression_results <- bind_rows(
+  tidy(model1, exponentiate = TRUE, conf.int = TRUE) %>%
+    mutate(Model = "Crude"),
+
+  tidy(model2, exponentiate = TRUE, conf.int = TRUE) %>%
+    mutate(Model = "Demographic adjustment"),
+
+  tidy(model3, exponentiate = TRUE, conf.int = TRUE) %>%
+    mutate(Model = "Primary adjustment")
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  select(Model, term, estimate, conf.low,
+         conf.high, p.value)
+
+knitr::kable(regression_results,
+             digits = 3,
+             caption = "Association between sleep duration and stroke history")
+```
+
+### 7.5. Interpretation of logistic regression results
+
+Among 3,241 adults with diagnosed hypertension, 329 reported a history of stroke. In the unadjusted survey-weighted logistic regression model, long sleep duration was associated with higher odds of stroke history compared with normal sleep duration (OR = 1.604, 95% CI: 1.005–2.560). This association was attenuated after adjustment for age, sex, race/ethnicity, education, and smoking status.
+
+In the primary adjusted model, neither short sleep duration (aOR = 1.175, 95% CI: 0.685–2.015) nor long sleep duration (aOR = 1.222, 95% CI: 0.795–1.877) was significantly associated with stroke history. The overall Wald test for sleep duration was also not statistically significant (F(2, 13) = 0.661, p = 0.533).
+
+Given the cross-sectional study design, temporal relationships and causal associations cannot be established.
+
+## 8. Model assumptions and diagnostics
+
+### 8.1. Check model convergence and sample size
+
+```{r}
+# Model convergence
+model3$converged
+
+# Number of observations
+nobs(model3)
+
+# Number of estimated coefficients
+length(coef(model3))
+
+# Number of stroke cases
+sum(nhanes_primary$stroke == 1)
+
+# Events per predictor parameter
+sum(nhanes_primary$stroke == 1) /
+  (length(coef(model3)) - 1)
+
+# Check model rank
+model3$rank
+
+# Residual degrees of freedom
+df.residual(model3)
+```
+
+### 8.2. Assess multicollinearity
+
+```{r}
+# Generalized variance inflation factors
+vif_model <- lm(
+  stroke ~ sleep + age + sex + race +
+    education + smoking,
+  data = nhanes_primary
+)
+
+car::vif(vif_model)
+```
+```{r}
+vif_results <- as.data.frame(car::vif(vif_model))
+
+vif_results$Adjusted_VIF <-
+  vif_results$GVIF^(1 / vif_results$Df)
+
+vif_results
+```
+
+### 8.3. Assess linearity in the logit
+
+```{r}
+model_age_quad <- svyglm(
+  stroke ~ sleep + age + I(age^2) +
+    sex + race + education + smoking,
+  design = primary_design,
+  family = quasibinomial(link = "logit")
+)
+
+summary(model_age_quad)
+
+regTermTest(
+  model_age_quad,
+  ~I(age^2),
+  method = "Wald"
+)
+```
+
+### 8.4. Assess model calibration
+
+```{r}
+# Add predicted probabilities to the survey design
+diagnostic_design <- update(
+  primary_design,
+  predicted = as.numeric(fitted(model3))
+)
+
+# Divide predicted probabilities into 10 groups
+diagnostic_design <- update(
+  diagnostic_design,
+  probability_group = factor(ntile(predicted, 10))
+)
+
+# Weighted observed and predicted probabilities
+calibration <- svyby(
+  ~stroke + predicted,
+  ~probability_group,
+  diagnostic_design,
+  svymean
+)
+
+calibration
+```
+
+```{r}
+ggplot(calibration,
+       aes(x = predicted, y = stroke)) +
+  geom_point(size = 3, color = "steelblue") +
+  geom_line(color = "steelblue") +
+  geom_abline(intercept = 0,
+              slope = 1,
+              linetype = "dashed",
+              color = "red") +
+  labs(
+    title = "Calibration plot of the primary model",
+    x = "Predicted probability of stroke history",
+    y = "Observed weighted prevalence"
+  ) +
+  coord_equal() +
+  theme_classic()
+```
+
+### 8.5. Assess influential observations
+
+```{r}
+model_influence <- svyglm(
+  stroke ~ sleep + age + sex + race +
+    education + smoking,
+  design = primary_design,
+  family = quasibinomial(link = "logit"),
+  influence = TRUE
+)
+
+influence_values <- as.matrix(
+  attr(model_influence, "influence")
+)
+
+colnames(influence_values) <- names(coef(model_influence))
+
+summary(influence_values[, c("sleepShort", "sleepLong")])
+```
+
+```{r}
+par(mfrow = c(1, 2))
+
+plot(influence_values[, "sleepShort"],
+     main = "Influence: Short sleep",
+     xlab = "Observation",
+     ylab = "Influence",
+     pch = 20,
+     col = "steelblue")
+
+abline(h = 0, col = "red", lty = 2)
+
+plot(influence_values[, "sleepLong"],
+     main = "Influence: Long sleep",
+     xlab = "Observation",
+     ylab = "Influence",
+     pch = 20,
+     col = "steelblue")
+
+abline(h = 0, col = "red", lty = 2)
+
+par(mfrow = c(1, 1))
+```
+### 8.6. Summary of model diagnostics
+
+The primary survey-weighted logistic regression model converged successfully and included 3,241 participants with 329 stroke cases, yielding 27.42 events per predictor parameter. Generalized variance inflation factor analysis indicated minimal multicollinearity, with adjusted VIF values ranging from 1.02 to 1.13.
+
+The quadratic age term was not statistically significant (Wald F(1, 12) = 1.94, p = 0.189), supporting retention of age as a linear predictor. Graphical assessment of model calibration demonstrated generally reasonable agreement between observed and predicted stroke prevalence, with some deviations at higher predicted probabilities.
+
+Based on these assessments, the primary model specification was retained.
+
+## 9. Effect modification by sex
+
+### 9.1. Examine subgroup sample sizes
+
+```{r}
+table(nhanes_primary$sleep,
+      nhanes_primary$stroke,
+      nhanes_primary$sex)
+```
+
+```{r}
+nhanes_primary %>%
+  group_by(sex, sleep) %>%
+  summarise(
+    N = n(),
+    Stroke_cases = sum(stroke == 1),
+    Stroke_prevalence = mean(stroke) * 100,
+    .groups = "drop"
+  )
+```
+
+### 9.2. Fit the interaction model
+
+```{r}
+model_sex <- svyglm(
+  stroke ~ sleep * sex + age + race +
+    education + smoking,
+  design = primary_design,
+  family = quasibinomial(link = "logit")
+)
+
+summary(model_sex)
+
+tidy(model_sex,
+     exponentiate = TRUE,
+     conf.int = TRUE)
+```
+
+### 9.3. Overall test of interaction
+
+```{r}
+regTermTest(
+  model_sex,
+  ~sleep:sex,
+  method = "Wald"
+)
+```
+
+### 9.4. Sex-specific adjusted odds ratios
+
+```{r}
+# Adjusted odds ratios among males
+results_male <- tidy(
+  model_sex,
+  exponentiate = TRUE,
+  conf.int = TRUE
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  mutate(Sex = "Male")
+
+results_male
+```
+
+```{r}
+# Change the reference category to female
+female_design <- update(
+  primary_design,
+  sex = relevel(sex, ref = "Female")
+)
+
+model_sex_female <- svyglm(
+  stroke ~ sleep * sex + age + race +
+    education + smoking,
+  design = female_design,
+  family = quasibinomial(link = "logit")
+)
+
+results_female <- tidy(
+  model_sex_female,
+  exponentiate = TRUE,
+  conf.int = TRUE
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  mutate(Sex = "Female")
+
+results_female
+```
+
+### 9.5. Compare sex-specific odds ratios
+
+```{r}
+sex_results <- bind_rows(
+  results_male,
+  results_female
+) %>%
+  select(Sex, term, estimate,
+         conf.low, conf.high, p.value)
+
+knitr::kable(
+  sex_results,
+  digits = 3,
+  caption = "Association between sleep duration and stroke history by sex"
+)
+```
+### 9.6. Interpretation of effect modification by sex
+
+There was insufficient statistical evidence of effect modification by sex on the multiplicative odds ratio scale (Wald F(2, 11) = 1.288, p = 0.314).
+
+Among males, the adjusted odds ratios for short and long sleep duration were 1.405 (95% CI: 0.679–2.907) and 1.041 (95% CI: 0.546–1.987), respectively. Among females, the corresponding adjusted odds ratios were 0.992 (95% CI: 0.505–1.948) and 1.292 (95% CI: 0.675–2.474).
+
+Although the point estimates differed between males and females, the interaction test was not statistically significant, and the wide confidence intervals indicate considerable uncertainty in the subgroup-specific estimates.
+
+## 10. Effect modification by BMI
+
+### 10.1. Create a BMI-specific survey design
+
+```{r}
+bmi_design <- subset(
+  primary_design,
+  !is.na(bmi_cat)
+)
+
+nrow(bmi_design$variables)
+
+degf(bmi_design)
+
+table(bmi_design$variables$bmi_cat)
+```
+
+### 10.2. Examine subgroup sample sizes
+
+```{r}
+table(bmi_design$variables$sleep,
+      bmi_design$variables$stroke,
+      bmi_design$variables$bmi_cat)
+```
+
+```{r}
+bmi_design$variables %>%
+  group_by(bmi_cat, sleep) %>%
+  summarise(
+    N = n(),
+    Stroke_cases = sum(stroke == 1),
+    No_stroke = sum(stroke == 0),
+    Stroke_prevalence = mean(stroke) * 100,
+    .groups = "drop"
+  )
+```
+
+### 10.3. Fit the BMI interaction model
+
+```{r}
+model_bmi <- svyglm(
+  stroke ~ sleep * bmi_cat + age + sex +
+    race + education + smoking,
+  design = bmi_design,
+  family = quasibinomial(link = "logit")
+)
+
+summary(model_bmi)
+
+tidy(model_bmi,
+     exponentiate = TRUE,
+     conf.int = TRUE)
+```
+
+### 10.4. Examine model convergence
+
+```{r}
+model_bmi$converged
+
+nobs(model_bmi)
+
+length(coef(model_bmi))
+
+model_bmi$rank
+
+df.residual(model_bmi)
+
+sum(bmi_design$variables$stroke == 1) /
+  (length(coef(model_bmi)) - 1)
+```
+
+### 10.5. Overall test of BMI interaction
+
+```{r}
+regTermTest(
+  model_bmi,
+  ~sleep:bmi_cat,
+  method = "Wald"
+)
+```
+
+### 10.6. BMI-specific adjusted odds ratios
+
+```{r}
+results_normal_bmi <- tidy(
+  model_bmi,
+  exponentiate = TRUE,
+  conf.int = TRUE
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  mutate(BMI = "Normal/Underweight")
+
+results_normal_bmi
+overweight_design <- update(
+  bmi_design,
+  bmi_cat = relevel(bmi_cat, ref = "Overweight")
+)
+
+model_overweight <- svyglm(
+  stroke ~ sleep * bmi_cat + age + sex +
+    race + education + smoking,
+  design = overweight_design,
+  family = quasibinomial(link = "logit")
+)
+
+results_overweight <- tidy(
+  model_overweight,
+  exponentiate = TRUE,
+  conf.int = TRUE
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  mutate(BMI = "Overweight")
+
+results_overweight
+obesity12_design <- update(
+  bmi_design,
+  bmi_cat = relevel(bmi_cat, ref = "Obesity class I/II")
+)
+
+model_obesity12 <- svyglm(
+  stroke ~ sleep * bmi_cat + age + sex +
+    race + education + smoking,
+  design = obesity12_design,
+  family = quasibinomial(link = "logit")
+)
+
+results_obesity12 <- tidy(
+  model_obesity12,
+  exponentiate = TRUE,
+  conf.int = TRUE
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  mutate(BMI = "Obesity class I/II")
+
+results_obesity12
+obesity3_design <- update(
+  bmi_design,
+  bmi_cat = relevel(bmi_cat, ref = "Obesity class III")
+)
+
+model_obesity3 <- svyglm(
+  stroke ~ sleep * bmi_cat + age + sex +
+    race + education + smoking,
+  design = obesity3_design,
+  family = quasibinomial(link = "logit")
+)
+
+results_obesity3 <- tidy(
+  model_obesity3,
+  exponentiate = TRUE,
+  conf.int = TRUE
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  mutate(BMI = "Obesity class III")
+
+results_obesity3
+```
+
+### 10.7. Compare BMI-specific adjusted odds ratios
+
+```{r}
+bmi_results <- bind_rows(
+  results_normal_bmi,
+  results_overweight,
+  results_obesity12,
+  results_obesity3
+) %>%
+  select(BMI, term, estimate,
+         conf.low, conf.high, p.value)
+
+knitr::kable(
+  bmi_results,
+  digits = 3,
+  caption = "Association between sleep duration and stroke history by BMI category"
+)
+```
+### 10.8. Interpretation of effect modification by BMI
+
+Among 3,156 participants with complete BMI and primary covariate data, there was insufficient statistical evidence of effect modification by BMI on the multiplicative odds ratio scale (Wald F(6, 4) = 1.425, p = 0.382).
+
+Although the BMI-specific odds ratios varied across categories, all confidence intervals included the null value. The interaction model had only four residual degrees of freedom, and some sleep-by-BMI subgroups contained relatively few stroke cases, resulting in imprecise estimates.
+
+Consequently, these findings should be interpreted cautiously. A secondary analysis using a binary obesity classification was proposed to reduce model complexity and improve subgroup sample sizes.
+
+
+### 10.9. Secondary analysis using binary obesity status
+
+```{r}
+obesity_design <- update(
+  bmi_design,
+  obesity = factor(
+    ifelse(bmi >= 30, "Obesity", "No obesity"),
+    levels = c("No obesity", "Obesity")
+  )
+)
+
+table(obesity_design$variables$obesity)
+
+table(obesity_design$variables$sleep,
+      obesity_design$variables$stroke,
+      obesity_design$variables$obesity)
+```
+
+### 10.10. Fit the binary obesity interaction model
+
+```{r}
+model_obesity <- svyglm(
+  stroke ~ sleep * obesity + age + sex +
+    race + education + smoking,
+  design = obesity_design,
+  family = quasibinomial(link = "logit")
+)
+
+summary(model_obesity)
+
+tidy(model_obesity,
+     exponentiate = TRUE,
+     conf.int = TRUE)
+```
+
+### 10.11. Model diagnostics and overall interaction test
+
+```{r}
+model_obesity$converged
+
+nobs(model_obesity)
+
+model_obesity$rank
+
+df.residual(model_obesity)
+
+regTermTest(
+  model_obesity,
+  ~sleep:obesity,
+  method = "Wald"
+)
+```
+
+### 10.12. Obesity-specific adjusted odds ratios
+
+```{r}
+# Participants without obesity
+results_no_obesity <- tidy(
+  model_obesity,
+  exponentiate = TRUE,
+  conf.int = TRUE
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  mutate(Obesity = "No obesity")
+
+results_no_obesity
+```
+
+```{r}
+# Participants with obesity
+obesity_ref_design <- update(
+  obesity_design,
+  obesity = relevel(obesity, ref = "Obesity")
+)
+
+model_obesity_ref <- svyglm(
+  stroke ~ sleep * obesity + age + sex +
+    race + education + smoking,
+  design = obesity_ref_design,
+  family = quasibinomial(link = "logit")
+)
+
+results_with_obesity <- tidy(
+  model_obesity_ref,
+  exponentiate = TRUE,
+  conf.int = TRUE
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  mutate(Obesity = "Obesity")
+
+results_with_obesity
+```
+
+### 10.13. Compare obesity-specific estimates
+
+```{r}
+obesity_results <- bind_rows(
+  results_no_obesity,
+  results_with_obesity
+) %>%
+  select(Obesity, term, estimate,
+         conf.low, conf.high, p.value)
+
+knitr::kable(
+  obesity_results,
+  digits = 3,
+  caption = "Association between sleep duration and stroke history by obesity status"
+)
+```
+
+## 11. Sensitivity analysis
+
+### 11.1. Additional adjustment for BMI and health insurance
+
+```{r}
+model4 <- svyglm(
+  stroke ~ sleep + age + sex + race +
+    education + smoking + bmi_cat + insurance,
+  design = full_design,
+  family = quasibinomial(link = "logit")
+)
+
+summary(model4)
+
+tidy(model4,
+     exponentiate = TRUE,
+     conf.int = TRUE)
+```
+
+```{r}
+regTermTest(
+  model4,
+  ~sleep,
+  method = "Wald"
+)
+```
+
+### 11.2. Primary model restricted to the full complete-case sample
+
+```{r}
+model3_restricted <- svyglm(
+  stroke ~ sleep + age + sex + race +
+    education + smoking,
+  design = full_design,
+  family = quasibinomial(link = "logit")
+)
+
+summary(model3_restricted)
+
+tidy(model3_restricted,
+     exponentiate = TRUE,
+     conf.int = TRUE)
+```
+
+### 11.3. Compare sensitivity analysis results
+
+```{r}
+sensitivity_results <- bind_rows(
+  tidy(model3,
+       exponentiate = TRUE,
+       conf.int = TRUE) %>%
+    mutate(Model = "Primary model",
+           N = nobs(model3)),
+
+  tidy(model3_restricted,
+       exponentiate = TRUE,
+       conf.int = TRUE) %>%
+    mutate(Model = "Restricted primary model",
+           N = nobs(model3_restricted)),
+
+  tidy(model4,
+       exponentiate = TRUE,
+       conf.int = TRUE) %>%
+    mutate(Model = "Additional adjustment",
+           N = nobs(model4))
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  select(Model, N, term, estimate,
+         conf.low, conf.high, p.value)
+
+knitr::kable(
+  sensitivity_results,
+  digits = 3,
+  caption = "Sensitivity analysis of additional covariate adjustment"
+)
+```
+
+### 10.14. Interpretation of the binary obesity interaction analysis
+
+A secondary interaction analysis was conducted using binary obesity status (BMI <30 versus ≥30 kg/m²) to address sparse subgroup counts and limited residual degrees of freedom in the four-category BMI interaction model.
+
+The binary classification increased residual degrees of freedom from 4 to 10. However, the survey-weighted Wald test provided insufficient evidence of effect modification by obesity status on the multiplicative odds ratio scale (F(2, 10) = 0.653, p = 0.541).
+
+Although the adjusted odds ratio for long sleep was higher among participants without obesity (aOR = 1.81, 95% CI: 0.82–4.01) than among participants with obesity (aOR = 0.92, 95% CI: 0.38–2.22), both estimates were imprecise and their confidence intervals included the null value. These findings were consistent with the four-category BMI interaction analysis.
+
+
+### 11.4. Interpretation of additional covariate adjustment
+
+Sensitivity analyses were conducted to assess the robustness of the primary findings to additional adjustment for BMI and health insurance and restriction to participants with complete covariate data.
+
+When the primary model was restricted to the full complete-case sample (n = 3,153), the adjusted odds ratios were 1.23 (95% CI: 0.71–2.11) for short sleep and 1.25 (95% CI: 0.79–1.98) for long sleep.
+
+Further adjustment for BMI and health insurance resulted in minimal changes in the estimates. Neither short sleep (aOR = 1.23, 95% CI: 0.70–2.17) nor long sleep (aOR = 1.25, 95% CI: 0.76–2.04) was statistically significantly associated with stroke history. The overall association remained nonsignificant (Wald p = 0.487).
+
+These findings were consistent with the primary analysis and suggest that the results were relatively robust to additional covariate adjustment and restriction to the full complete-case sample.
+
+### 11.5. Prepare data for multiple imputation
+
+```{r}
+mi_data <- study_design$variables %>%
+  select(SEQN, stroke, sleep, age, sex, race,
+         education, bmi, smoking, insurance,
+         WTMECPRP, SDMVSTRA, SDMVPSU) %>%
+  mutate(
+    log_weight = log(WTMECPRP),
+    survey_cluster = interaction(
+      SDMVSTRA, SDMVPSU, drop = TRUE
+    )
+  ) %>%
+  select(-WTMECPRP, -SDMVSTRA, -SDMVPSU)
+
+dim(mi_data)
+
+colSums(is.na(mi_data))
+
+mice::md.pattern(mi_data)
+```
+
+### 11.6. Specify imputation methods
+
+```{r}
+mi_method <- mice::make.method(mi_data)
+
+# Do not impute fully observed variables
+mi_method[] <- ""
+
+# Specify methods for incomplete variables
+mi_method["bmi"] <- "pmm"
+mi_method["education"] <- "polyreg"
+mi_method["smoking"] <- "polyreg"
+mi_method["insurance"] <- "logreg"
+
+mi_method
+```
+
+### 11.7. Specify the predictor matrix
+
+```{r}
+mi_predictor <- mice::make.predictorMatrix(mi_data)
+
+# Participant ID should not be used as a predictor
+mi_predictor[, "SEQN"] <- 0
+mi_predictor["SEQN", ] <- 0
+
+# Only variables requiring imputation need prediction models
+mi_predictor[mi_method == "", ] <- 0
+
+mi_predictor
+```
+
+### 11.8. Perform multiple imputation
+
+```{r}
+set.seed(2026)
+
+imp <- mice::mice(
+  mi_data,
+  m = 20,
+  maxit = 20,
+  method = mi_method,
+  predictorMatrix = mi_predictor,
+  seed = 2026,
+  printFlag = FALSE
+)
+
+imp
+
+imp$loggedEvents
+```
+
+### 11.9. Assess imputation diagnostics
+
+```{r}
+plot(imp)
+```
+
+```{r}
+lattice::densityplot(imp, ~bmi)
+```
+
+```{r}
+lattice::stripplot(
+  imp,
+  bmi ~ .imp,
+  pch = 20,
+  cex = 0.6
+)
+```
+
+```{r}
+completed_data1 <- mice::complete(imp, 1)
+
+dim(completed_data1)
+
+colSums(is.na(completed_data1))
+
+summary(completed_data1$bmi)
+
+table(completed_data1$education)
+
+table(completed_data1$smoking)
+
+table(completed_data1$insurance)
+```
+Multiple imputation by chained equations was performed under a missing-at-random (MAR) working assumption using 20 imputations and 20 iterations per chain. Visual inspection of trace plots indicated satisfactory mixing without obvious systematic trends. The observed and imputed BMI distributions were broadly comparable, and imputed values were within the observed range. No problematic events were recorded by the imputation algorithm. These diagnostics supported proceeding with the multiple-imputation sensitivity analysis, although they do not establish the validity of the MAR assumption.
+
+### 11.10. Derive BMI categories in the imputed datasets
+
+```{r}
+mi_completed <- lapply(seq_len(imp$m), function(i) {
+
+  mice::complete(imp, i) %>%
+    mutate(
+      bmi_cat = case_when(
+        bmi < 25 ~ "Normal/Underweight",
+        bmi >= 25 & bmi < 30 ~ "Overweight",
+        bmi >= 30 & bmi < 40 ~ "Obesity class I/II",
+        bmi >= 40 ~ "Obesity class III"
+      ),
+
+      bmi_cat = factor(
+        bmi_cat,
+        levels = c("Normal/Underweight",
+                   "Overweight",
+                   "Obesity class I/II",
+                   "Obesity class III")
+      )
+    )
+})
+```
+
+```{r}
+# Number of imputed datasets
+length(mi_completed)
+
+# Sample size in each dataset
+sapply(mi_completed, nrow)
+
+# Remaining missing values
+sapply(mi_completed, function(x) sum(is.na(x)))
+
+# BMI distribution in the first completed dataset
+table(mi_completed[[1]]$bmi_cat)
+```
+
+### 11.11. Create survey designs for the imputed datasets
+
+```{r}
+mi_designs <- lapply(mi_completed, function(dat) {
+
+  # Verify participant alignment
+  stopifnot(
+    all(dat$SEQN == study_design$variables$SEQN)
+  )
+
+  # Update the original survey design
+  update(
+    study_design,
+    education = dat$education,
+    bmi = dat$bmi,
+    bmi_cat = dat$bmi_cat,
+    smoking = dat$smoking,
+    insurance = dat$insurance
+  )
+})
+```
+
+```{r}
+# Number of survey designs
+length(mi_designs)
+
+# Sample sizes
+sapply(mi_designs, function(x) nrow(x$variables))
+
+# Survey design degrees of freedom
+sapply(mi_designs, degf)
+
+# Examine the first survey design
+summary(mi_designs[[1]])
+```
+
+### 11.12. Fit the primary model in each imputed dataset
+
+```{r}
+mi_primary_models <- lapply(mi_designs, function(des) {
+
+  svyglm(
+    stroke ~ sleep + age + sex + race +
+      education + smoking,
+    design = des,
+    family = quasibinomial(link = "logit")
+  )
+})
+```
+
+```{r}
+# Number of fitted models
+length(mi_primary_models)
+
+# Model convergence
+sapply(mi_primary_models, function(x) x$converged)
+
+# Number of observations
+sapply(mi_primary_models, nobs)
+
+# Residual degrees of freedom
+sapply(mi_primary_models, df.residual)
+
+# Examine the first fitted model
+summary(mi_primary_models[[1]])
+```
+
+### 11.13. Fit the extended model in each imputed dataset
+
+```{r}
+mi_full_models <- lapply(mi_designs, function(des) {
+
+  svyglm(
+    stroke ~ sleep + age + sex + race +
+      education + smoking + bmi_cat + insurance,
+    design = des,
+    family = quasibinomial(link = "logit")
+  )
+})
+```
+
+```{r}
+# Number of fitted models
+length(mi_full_models)
+
+# Model convergence
+sapply(mi_full_models, function(x) x$converged)
+
+# Number of observations
+sapply(mi_full_models, nobs)
+
+# Residual degrees of freedom
+sapply(mi_full_models, df.residual)
+
+# Examine the first fitted model
+summary(mi_full_models[[1]])
+```
+
+### 11.14. Pool regression estimates using Rubin's rules
+
+```{r}
+# Verify residual degrees of freedom
+unique(sapply(mi_primary_models, df.residual))
+
+# Pool the primary models
+pooled_primary <- mice::pool(
+  mice::as.mira(mi_primary_models),
+  dfcom = df.residual(mi_primary_models[[1]])
+)
+
+summary(
+  pooled_primary,
+  conf.int = TRUE,
+  exponentiate = TRUE
+)
+```
+
+```{r}
+# Verify residual degrees of freedom
+unique(sapply(mi_full_models, df.residual))
+
+# Pool the extended models
+pooled_full <- mice::pool(
+  mice::as.mira(mi_full_models),
+  dfcom = df.residual(mi_full_models[[1]])
+)
+
+summary(
+  pooled_full,
+  conf.int = TRUE,
+  exponentiate = TRUE
+)
+```
+
+### 11.15. Compare complete-case and imputed results
+
+```{r}
+mi_primary_results <- summary(pooled_primary) %>%
+  as_tibble() %>%
+  mutate(
+    conf.low = exp(estimate - qt(0.975, df) * std.error),
+    conf.high = exp(estimate + qt(0.975, df) * std.error),
+    estimate = exp(estimate),
+    Model = "Multiple imputation: Primary",
+    N = nobs(mi_primary_models[[1]])
+  ) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  select(Model, N, term, estimate,
+         conf.low, conf.high, p.value)
+
+mi_primary_results
+```
+
+```{r}
+mi_full_results <- summary(pooled_full) %>%
+  as_tibble() %>%
+  mutate(
+    conf.low = exp(estimate - qt(0.975, df) * std.error),
+    conf.high = exp(estimate + qt(0.975, df) * std.error),
+    estimate = exp(estimate),
+    Model = "Multiple imputation: Extended",
+    N = nobs(mi_full_models[[1]])
+  ) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  select(Model, N, term, estimate,
+         conf.low, conf.high, p.value)
+
+mi_full_results
+```
+
+```{r}
+mi_comparison <- bind_rows(
+
+  tidy(model3,
+       exponentiate = TRUE,
+       conf.int = TRUE) %>%
+    mutate(
+      Model = "Complete-case: Primary",
+      N = nobs(model3)
+    ),
+
+  mi_primary_results,
+
+  tidy(model4,
+       exponentiate = TRUE,
+       conf.int = TRUE) %>%
+    mutate(
+      Model = "Complete-case: Extended",
+      N = nobs(model4)
+    ),
+
+  mi_full_results
+
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  select(Model, N, term, estimate,
+         conf.low, conf.high, p.value)
+
+knitr::kable(
+  mi_comparison,
+  digits = 3,
+  col.names = c("Model", "N", "Sleep duration",
+                "aOR", "Lower 95% CI",
+                "Upper 95% CI", "P-value"),
+  caption = "Comparison of complete-case and multiple-imputation analyses"
+)
+```
+
+Multiple-imputation sensitivity analyses produced estimates comparable to those obtained from complete-case analyses. After pooling 20 imputed datasets using Rubin's rules, the adjusted odds ratios for short and long sleep duration were 1.17 (95% CI: 0.68–2.02) and 1.22 (95% CI: 0.79–1.88), respectively. Additional adjustment for BMI category and health insurance status did not materially alter the findings. Neither short nor long sleep duration was statistically significantly associated with stroke history. The consistency of estimates across complete-case and multiple-imputation analyses suggests that the primary findings were not sensitive to the method used to handle missing covariate data under the assumed MAR mechanism.
+
+### 11.16. Identify potentially influential observations
+
+```{r}
+# Verify alignment with the fitted model
+stopifnot(
+  nrow(influence_values) ==
+    nrow(primary_design$variables),
+
+  identical(
+    model_influence$survey.design$variables$SEQN,
+    primary_design$variables$SEQN
+  )
+)
+
+# Identify the five most influential observations
+# for the short sleep coefficient
+
+top_short <- order(
+  abs(influence_values[, "sleepShort"]),
+  decreasing = TRUE
+)[1:5]
+
+# Identify the five most influential observations
+# for the long sleep coefficient
+
+top_long <- order(
+  abs(influence_values[, "sleepLong"]),
+  decreasing = TRUE
+)[1:5]
+
+# Combine unique observations
+influential_rows <- unique(c(top_short, top_long))
+
+influential_rows
+
+length(influential_rows)
+```
+
+
+### 11.17. Examine influential observations
+
+```{r}
+influential_ids <-
+  primary_design$variables$SEQN[influential_rows]
+
+influential_data <- primary_design$variables %>%
+  filter(SEQN %in% influential_ids) %>%
+  select(SEQN, stroke, sleep, age, sex, race,
+         education, smoking, bmi_cat, WTMECPRP)
+
+influential_data
+```
+
+### 11.18. Sensitivity analysis excluding influential observations
+
+```{r}
+influence_design <- subset(
+  primary_design,
+  !(SEQN %in% influential_ids)
+)
+
+model_no_influence <- svyglm(
+  stroke ~ sleep + age + sex + race +
+    education + smoking,
+  design = influence_design,
+  family = quasibinomial(link = "logit")
+)
+
+summary(model_no_influence)
+
+tidy(
+  model_no_influence,
+  exponentiate = TRUE,
+  conf.int = TRUE
+)
+```
+
+### 11.19. Compare influence sensitivity analysis results
+
+```{r}
+influence_results <- bind_rows(
+
+  tidy(
+    model3,
+    exponentiate = TRUE,
+    conf.int = TRUE
+  ) %>%
+    mutate(
+      Model = "Primary model",
+      N = nobs(model3)
+    ),
+
+  tidy(
+    model_no_influence,
+    exponentiate = TRUE,
+    conf.int = TRUE
+  ) %>%
+    mutate(
+      Model = "Excluding influential observations",
+      N = nobs(model_no_influence)
+    )
+
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  select(Model, N, term, estimate,
+         conf.low, conf.high, p.value)
+
+knitr::kable(
+  influence_results,
+  digits = 3,
+  col.names = c("Model", "N", "Sleep duration",
+                "aOR", "Lower 95% CI",
+                "Upper 95% CI", "P-value"),
+  caption = "Sensitivity analysis excluding influential observations"
+)
+```
+Nine potentially influential observations were identified based on the absolute influence values of the short- and long-sleep regression coefficients. All nine participants reported a history of stroke. Excluding these observations attenuated the adjusted odds ratios for short sleep from 1.17 to 1.00 and long sleep from 1.22 to 1.01. Although the magnitude of the associations was sensitive to these observations, neither association was statistically significant before or after exclusion. Because there was no established evidence of data errors, all observations were retained in the primary analysis.
+
+### 12.1. Create the final regression table
+
+```{r}
+final_results <- bind_rows(
+
+  tidy(model1,
+       exponentiate = TRUE,
+       conf.int = TRUE) %>%
+    mutate(Model = "Model 1: Unadjusted",
+           N = nobs(model1)),
+
+  tidy(model2,
+       exponentiate = TRUE,
+       conf.int = TRUE) %>%
+    mutate(Model = "Model 2: Demographic",
+           N = nobs(model2)),
+
+  tidy(model3,
+       exponentiate = TRUE,
+       conf.int = TRUE) %>%
+    mutate(Model = "Model 3: Primary",
+           N = nobs(model3)),
+
+  tidy(model4,
+       exponentiate = TRUE,
+       conf.int = TRUE) %>%
+    mutate(Model = "Model 4: Extended",
+           N = nobs(model4))
+
+) %>%
+  filter(term %in% c("sleepShort", "sleepLong")) %>%
+  mutate(
+    Sleep = case_when(
+      term == "sleepShort" ~ "Short (<7 h)",
+      term == "sleepLong" ~ "Long (>9 h)",
+      TRUE ~ NA_character_
+    )
+  ) %>%
+  select(Model, N, Sleep, estimate,
+         conf.low, conf.high, p.value)
+
+final_results
+```
+### 12.2. Format the final regression table
+
+```{r}
+final_table <- final_results %>%
+  mutate(
+    OR_CI = sprintf(
+      "%.2f (%.2f–%.2f)",
+      estimate, conf.low, conf.high
+    ),
+    P_value = sprintf("%.3f", p.value)
+  ) %>%
+  select(Model, N, Sleep, OR_CI, P_value)
+
+knitr::kable(
+  final_table,
+  col.names = c(
+    "Model",
+    "N",
+    "Sleep duration",
+    "OR (95% CI)",
+    "P-value"
+  ),
+  caption = paste(
+    "Survey-weighted logistic regression of",
+    "weekday sleep duration and stroke history",
+    "among adults with hypertension"
+  )
+)
+```
+
+### 12.3. Forest plot of regression results
+
+```{r, fig.width=9, fig.height=6}
+forest_data <- final_results %>%
+  mutate(
+    Model = factor(
+      Model,
+      levels = rev(c(
+        "Model 1: Unadjusted",
+        "Model 2: Demographic",
+        "Model 3: Primary",
+        "Model 4: Extended"
+      ))
+    ),
+    Sleep = factor(
+      Sleep,
+      levels = c("Short (<7 h)", "Long (>9 h)")
+    )
+  )
+
+forest_plot <- ggplot(
+  forest_data,
+  aes(x = estimate,
+      y = Model,
+      color = Model)
+) +
+
+  geom_vline(
+    xintercept = 1,
+    linetype = "dashed",
+    color = "gray50"
+  ) +
+
+  geom_errorbar(
+    aes(xmin = conf.low,
+        xmax = conf.high),
+    orientation = "y",
+    width = 0.15,
+    linewidth = 0.8
+  ) +
+
+  geom_point(
+    size = 3.5,
+    shape = 15
+  ) +
+
+  facet_wrap(~Sleep, ncol = 1) +
+
+  scale_x_log10(
+    breaks = c(0.5, 0.75, 1, 1.5, 2, 3)
+  ) +
+
+  scale_color_manual(
+    values = c(
+      "Model 1: Unadjusted" = "#8296AA",
+      "Model 2: Demographic" = "#8296AA",
+      "Model 3: Primary" = "#245C86",
+      "Model 4: Extended" = "#8296AA"
+    )
+  ) +
+
+  labs(
+    title = "Association between sleep duration and stroke history",
+    subtitle = "Survey-weighted logistic regression",
+    x = "Odds ratio (95% CI)",
+    y = NULL,
+    caption = "Reference category: Normal sleep (7–9 hours)."
+  ) +
+
+  theme_classic(base_size = 12) +
+
+  theme(
+    legend.position = "none",
+    strip.background = element_blank(),
+    strip.text = element_text(face = "bold"),
+    plot.title = element_text(face = "bold"),
+    panel.spacing = grid::unit(1.2, "lines")
+  )
+
+forest_plot
+```
+In the unadjusted model, long weekday sleep duration was associated with higher odds of stroke history compared with normal sleep duration (OR = 1.604, 95% CI: 1.005–2.560). However, this association was attenuated after adjustment for demographic and behavioral characteristics. In the primary adjusted model, neither short sleep duration (aOR = 1.175, 95% CI: 0.685–2.015) nor long sleep duration (aOR = 1.222, 95% CI: 0.795–1.877) was statistically significantly associated with stroke history. Additional adjustment for BMI and health insurance status yielded similar results.
+
+### 12.4. Save the forest plot
+
+```{r}
+dir.create("figures", showWarnings = FALSE)
+
+ggsave(
+  filename = "figures/forest_plot_main_results.png",
+  plot = forest_plot,
+  width = 9,
+  height = 6,
+  dpi = 300,
+  bg = "white"
+)
+```
+
+## 13. Export the final results
+
+```{r}
+dir.create("results", showWarnings = FALSE)
+
+# Main regression results
+write_csv(final_results,
+          "results/Main_Regression_Results.csv")
+
+# Formatted regression table
+write_csv(final_table,
+          "results/Final_Regression_Table.csv")
+
+# Effect modification by sex
+write_csv(sex_results,
+          "results/Sex_Interaction_Results.csv")
+
+# Effect modification by BMI
+write_csv(bmi_results,
+          "results/BMI_Interaction_Results.csv")
+
+# Effect modification by obesity
+write_csv(obesity_results,
+          "results/Obesity_Interaction_Results.csv")
+
+# Additional covariate adjustment
+write_csv(sensitivity_results,
+          "results/Sensitivity_Results.csv")
+
+# Multiple imputation
+write_csv(mi_comparison,
+          "results/Multiple_Imputation_Results.csv")
+
+# Influential observations
+write_csv(influence_results,
+          "results/Influence_Sensitivity_Results.csv")
+```
+
+## 14. Session information
+
+```{r}
+sessionInfo()
+```
+
+
